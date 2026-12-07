@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#020307">
+<title>To 付芬芬</title>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#020307}
+body{touch-action:none;user-select:none;-webkit-user-select:none}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
+.sound{position:fixed;right:16px;top:16px;width:34px;height:34px;border:1px solid rgba(255,255,255,.22);border-radius:50%;background:rgba(255,255,255,.06);color:#eef3ff;font-size:14px;display:grid;place-items:center;z-index:10}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<button class="sound" id="s">♪</button>
+
+<script>
+(()=>{
+const c = document.getElementById('c');
+const ctx = c.getContext('2d', { alpha: false });
+
+let W, H, cx, cy, isMobile;
+let stars = [], pts = [], heart = [], sig = [];
+let phase = 0, start = performance.now();
+let px = 0, py = 0, tx = 0, ty = 0;
+let audio = null, gain = null, on = false;
+
+const rand = (a, b) => a + Math.random() * (b - a);
+
+function getTextPts() {
+  const off = document.createElement('canvas');
+  off.width = W;
+  off.height = H;
+  const g = off.getContext('2d');
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.fillStyle = '#fff';
+  const fs = isMobile ? Math.max(36, W * 0.115) : Math.min(68, W * 0.08);
+  g.font = `bold ${fs}px "PingFang SC","Microsoft YaHei",serif`;
+  g.fillText('To 付芬芬', cx, cy + Math.min(H * 0.15, 105));
+
+  const data = g.getImageData(0, 0, W, H).data;
+  const out = [];
+  const step = isMobile ? 3 : 4;
+  for (let y = 0; y < H; y += step) {
+    for (let x = 0; x < W; x += step) {
+      if (data[(y * W + x) * 4 + 3] > 120) {
+        out.push({ x: x - cx, y: y - cy });
+      }
+    }
+  }
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = (Math.random() * (i + 1)) | 0;
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
+}
+
+function init() {
+  W = innerWidth;
+  H = innerHeight;
+  isMobile = W < 640;
+  c.width = W;
+  c.height = H;
+  cx = W * 0.5;
+  cy = H * 0.45;
+
+  // 背景星点（极轻量）
+  const sNum = isMobile ? 90 : 180;
+  stars = Array.from({ length: sNum }, () => ({
+    x: rand(0, W),
+    y: rand(0, H),
+    s: rand(1.2, 2.2),
+    z: rand(0.3, 1)
+  }));
+
+  sig = getTextPts();
+
+  // 主粒子池：手机端仅用 650 颗，桌面端 1000 颗
+  const num = isMobile ? 650 : 1000;
+  heart = [];
+  for (let i = 0; i < num; i++) {
+    const t = rand(0, 6.2832);
+    const hx = 16 * Math.pow(Math.sin(t), 3) / 18;
+    const hy = -(13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t)) / 18;
+    const k = Math.pow(Math.random(), 0.42);
+    heart.push({ x: hx * k, y: hy * k, z: rand(-0.2, 0.2) * (1 - k * 0.3) });
+  }
+
+  pts = Array.from({ length: num }, () => {
+    const a = rand(0, 6.2832);
+    const d = rand(W * 0.3, W * 0.7);
+    return {
+      x: Math.cos(a) * d,
+      y: Math.sin(a) * d,
+      z: rand(-0.25, 0.25),
+      vx: 0, vy: 0, vz: 0,
+      s: isMobile ? rand(2.2, 3.4) : rand(2.0, 3.0),
+      e: rand(0.035, 0.065),
+      seed: rand(0, 6.28)
+    };
+  });
+}
+
+function burst(v = 6) {
+  for (let i = 0; i < pts.length; i++) {
+    const a = rand(0, 6.2832);
+    const spd = rand(0.4, 1) * v;
+    pts[i].vx += Math.cos(a) * spd;
+    pts[i].vy += Math.sin(a) * spd;
+  }
+}
+
+function loop(t) {
+  // 纯实色清屏，性能最高
+  ctx.fillStyle = '#020307';
+  ctx.fillRect(0, 0, W, H);
+
+  px += (tx - px) * 0.08;
+  py += (ty - py) * 0.08;
+
+  // 背景星
+  ctx.fillStyle = 'rgba(210,225,255,0.55)';
+  for (let i = 0; i < stars.length; i++) {
+    const st = stars[i];
+    const x = (st.x + px * st.z * 12 + W) % W;
+    const y = (st.y + py * st.z * 8 + H) % H;
+    ctx.fillRect(x, y, st.s, st.s);
+  }
+
+  if (phase === 0 && t - start > 6000) {
+    phase = 1;
+    start = t;
+    burst(6);
+  }
+
+  const pulse = 1 + 0.055 * Math.sin(t * 0.0035);
+  const scale = Math.min(W, H) * (isMobile ? 0.22 : 0.16) * pulse;
+  const mini = Math.min(W, H) * (isMobile ? 0.095 : 0.07) * pulse;
+  const rot = Math.sin(t * 0.001) * 0.26;
+  const cos = Math.cos(rot), sin = Math.sin(rot);
+  const sigLen = sig.length;
+
+  // 粉色爱心粒子批量绘制
+  ctx.fillStyle = '#ffc4e2';
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i];
+    let gx, gy, gz, isSig = false;
+
+    if (phase === 0) {
+      const h = heart[i];
+      gx = (h.x * cos - h.z * sin) * scale;
+      gy = h.y * scale;
+      gz = h.x * sin + h.z * cos;
+    } else if (i < sigLen) {
+      gx = sig[i].x;
+      gy = sig[i].y;
+      gz = 0;
+      isSig = true;
+    } else if (i < sigLen + 260) {
+      const h = heart[i];
+      gx = (h.x * cos - h.z * sin) * mini;
+      gy = h.y * mini - Math.min(H * 0.13, 85);
+      gz = h.x * sin + h.z * cos;
+    } else {
+      const a = p.seed + t * 0.00035;
+      const r = Math.min(W, H) * 0.34;
+      gx = Math.cos(a) * r;
+      gy = Math.sin(a * 1.2) * r * 0.55;
+      gz = 0.2;
+      isSig = true;
+    }
+
+    p.vx = (p.vx + (gx - p.x) * p.e) * 0.82;
+    p.vy = (p.vy + (gy - p.y) * p.e) * 0.82;
+    p.vz = (p.vz + (gz - p.z) * p.e) * 0.82;
+    p.x += p.vx;
+    p.y += p.vy;
+    p.z += p.vz;
+
+    const f = 650 / (650 + p.z * 450);
+    const sx = cx + p.x * f + px * 8;
+    const sy = cy + p.y * f + py * 6;
+    const sz = p.s * f;
+
+    if (isSig) {
+      ctx.fillStyle = '#f3f6ff';
+      ctx.fillRect(sx, sy, sz, sz);
+      ctx.fillStyle = '#ffc4e2';
+    } else {
+      ctx.fillRect(sx, sy, sz, sz);
+    }
+  }
+
+  requestAnimationFrame(loop);
+}
+
+addEventListener('pointermove', e => {
+  tx = (e.clientX / W - 0.5) * 2;
+  ty = (e.clientY / H - 0.5) * 2;
+}, { passive: true });
+
+addEventListener('pointerdown', e => {
+  if (e.target.id === 's') return;
+  if (phase === 1) {
+    phase = 0;
+    start = performance.now();
+    burst(7);
+  } else {
+    burst(4);
+  }
+}, { passive: true });
+
+document.getElementById('s').addEventListener('click', e => {
+  e.stopPropagation();
+  if (!audio) {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    audio = new AC();
+    gain = audio.createGain();
+    gain.gain.value = 0;
+    gain.connect(audio.destination);
+    const osc = audio.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.value = 110;
+    const g2 = audio.createGain();
+    g2.gain.value = 0.025;
+    osc.connect(g2);
+    g2.connect(gain);
+    osc.start();
+  }
+  if (audio.state === 'suspended') audio.resume();
+  on = !on;
+  gain.gain.setTargetAtTime(on ? 0.22 : 0, audio.currentTime, 0.4);
+  document.getElementById('s').textContent = on ? '♫' : '♪';
+});
+
+addEventListener('resize', init);
+init();
+requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
